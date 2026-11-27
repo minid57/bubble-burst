@@ -1,0 +1,101 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>泡泡潮汐</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#071b26;color:#fbf7de;font:16px system-ui,sans-serif;min-height:100svh;display:grid;place-items:center}main{width:min(94vw,440px,65svh);padding:10px 0}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}h1{font-size:clamp(20px,5vw,30px);margin:0;color:#a4f4d7}header b{font-variant-numeric:tabular-nums}section{position:relative;border:1px solid #377480;border-radius:22px;overflow:hidden;box-shadow:0 18px 60px #0007}canvas{display:block;width:100%;touch-action:none;background:radial-gradient(ellipse at top,#215464,#0a2334 76%)}aside{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:22px;background:#092332eb}aside[hidden]{display:none}h2{font-size:clamp(24px,7vw,42px);margin:0}p{margin:12px 0 20px}button{border:0;border-radius:30px;background:#f9d980;color:#102832;padding:12px 38px;font:700 18px system-ui;cursor:pointer;min-height:48px}small{display:block;text-align:center;color:#a5c5cd;padding-top:8px}
+</style>
+<main><header><h1>泡泡潮汐</h1><b><span id="time">30</span> 秒 · <span id="score">0</span> 分</b></header><section><canvas id="board" width="360" height="478" aria-label="泡泡遊戲區"></canvas><aside id="cover"><h2 id="headline">泡泡潮汐</h2><p id="note">點一下發射，同色連成三顆就消除。</p><button id="start">開始遊戲</button></aside></section><small>可利用牆面反彈 · 每顆 10 分</small></main>
+<script>
+const $=id=>document.getElementById(id), canvas=$('board'), ctx=canvas.getContext('2d');
+const tones=['#ff797f','#56daba','#ffd275','#9da5ff'], marks=['●','◆','✦','▲'];
+const duration=30000, radius=17, width=360, base=442, rows=10, cols=10;
+let grid, score, next, shot, until, running=false, last=0, aim={x:180,y:120}, flash=[];
+function position(r,c){return {x:18+36*c+(r%2)*18,y:23+31*r}}
+function cells(){return grid.flatMap((row,r)=>row.map((color,c)=>({r,c,color,...position(r,c)})))}
+function adjacent(a,b){return a!==b && Math.hypot(a.x-b.x,a.y-b.y)<37}
+function selectColor(){
+ const colors=[...new Set(grid.flat().filter(color=>color!==null))];
+ return colors[Math.floor(Math.random()*colors.length)] ?? 0;
+}
+function seed(){
+ grid=Array.from({length:rows},(_,r)=>Array.from({length:cols-r%2},(_,c)=>r<4 ? (Math.floor((c+(r%2))/3)+Math.floor(r/2)+Math.floor(Math.random()*2))%4 : null));
+ next=selectColor();
+}
+function start(){
+ seed(); score=0; shot=null; flash=[]; running=true; until=performance.now()+duration;
+ $('score').textContent=0; $('time').textContent=30; $('cover').hidden=true;
+}
+function end(){
+ running=false; shot=null; $('time').textContent=0;
+ $('headline').textContent=score+' 分'; $('note').textContent='30 秒挑戰結束';
+ $('start').textContent='再玩一次'; $('cover').hidden=false;
+}
+function direction(){
+ const dx=aim.x-180, dy=Math.min(-42,aim.y-base), length=Math.hypot(dx,dy);
+ return {vx:dx/length,vy:dy/length};
+}
+function snap(){
+ const all=cells(), filled=all.filter(p=>p.color!==null);
+ const choices=all.filter(p=>p.color===null&&(p.r===0||filled.some(q=>adjacent(p,q))));
+ choices.sort((a,b)=>Math.hypot(a.x-shot.x,a.y-shot.y)-Math.hypot(b.x-shot.x,b.y-shot.y));
+ const p=choices[0];
+ if(!p || (p.r===rows-1 && Math.hypot(p.x-shot.x,p.y-shot.y)>60)){seed();shot=null;return}
+ p.color=grid[p.r][p.c]=shot.color; shot=null;
+ const active=[...filled,p];
+ function flood(initial, eligible){
+  const group=new Set(initial);
+  for(const q of group) for(const candidate of active) if(eligible(candidate)&&adjacent(q,candidate)) group.add(candidate);
+  return group;
+ }
+ const matches=flood([p],q=>q.color===p.color);
+ if(matches.size>=3){
+  const connected=flood(active.filter(q=>q.r===0&&!matches.has(q)),q=>!matches.has(q));
+  const removed=active.filter(q=>!connected.has(q));
+  for(const q of removed){grid[q.r][q.c]=null;flash.push({...q,at:performance.now()})}
+  score+=removed.length*10; $('score').textContent=score;
+ }
+ if(grid.every(row=>row.every(color=>color===null)) || grid.at(-1).some(color=>color!==null)) seed();
+ else next=selectColor();
+}
+function bubble(x,y,color,r=radius){
+ ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fillStyle=tones[color];ctx.fill();
+ ctx.beginPath();ctx.arc(x-5,y-6,r*0.24,0,2*Math.PI);ctx.fillStyle='#fff9';ctx.fill();
+ ctx.fillStyle='#13283c';ctx.font='bold 15px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(marks[color],x,y+2);
+}
+function frame(now){
+ const dt=Math.min(35,now-last);last=now;
+ if(running){
+  const left=Math.max(0,until-now);$('time').textContent=Math.ceil(left/1000);
+  if(!left) end();
+ }
+ if(shot){
+  const filled=cells().filter(p=>p.color!==null);
+  for(let t=0;t<dt&&shot;t+=5){
+   const distance=Math.min(5,dt-t)*.65;
+   shot.x+=shot.vx*distance;shot.y+=shot.vy*distance;
+   if(shot.x<radius||shot.x>width-radius){shot.x=Math.max(radius,Math.min(width-radius,shot.x));shot.vx*=-1}
+   if(shot.y<=23||filled.some(p=>Math.hypot(p.x-shot.x,p.y-shot.y)<34)) snap();
+  }
+ }
+ ctx.clearRect(0,0,360,478);
+ for(const p of cells()) if(p.color!==null) bubble(p.x,p.y,p.color);
+ if(running){
+  if(shot) bubble(shot.x,shot.y,shot.color);
+  else{
+   const {vx,vy}=direction();
+   for(let i=30;i<112;i+=12){const x=180+vx*i;if(x<radius||x>width-radius)break;ctx.beginPath();ctx.arc(x,base+vy*i,2,0,7);ctx.fillStyle='#bce9df99';ctx.fill()}
+   bubble(180,base,next);
+  }
+ }
+ flash=flash.filter(p=>now-p.at<260);
+ for(const p of flash){const f=(now-p.at)/260;ctx.globalAlpha=1-f;ctx.beginPath();ctx.arc(p.x,p.y,17+12*f,0,7);ctx.strokeStyle=tones[p.color];ctx.lineWidth=3;ctx.stroke()}
+ ctx.globalAlpha=1;
+ requestAnimationFrame(frame);
+}
+function target(event){const rect=canvas.getBoundingClientRect();aim={x:(event.clientX-rect.left)*360/rect.width,y:(event.clientY-rect.top)*478/rect.height}}
+canvas.addEventListener('pointermove',target);
+canvas.addEventListener('pointerup',event=>{
+ if(!running||shot||performance.now()>=until)return;
+ target(event);shot={x:180,y:base,color:next,...direction()};
+});
+$('start').addEventListener('click',start);
+seed();requestAnimationFrame(frame);
+</script></html>
